@@ -167,6 +167,30 @@ select option{background:var(--surface-2);}
 .month-nav{display:flex;align-items:center;justify-content:center;gap:16px;margin-bottom:14px;}
 .month-nav button{background:none;border:1px solid var(--line);color:var(--ink);width:32px;height:32px;border-radius:50%;cursor:pointer;font-size:15px;}
 .month-nav .m-label{font-size:14px;color:var(--ink-dim);min-width:120px;text-align:center;text-transform:capitalize;}
+
+.inv-card-group{margin-bottom:22px;}
+.inv-card-group h3{font-size:14px;margin:0 0 8px;color:var(--ink);display:flex;align-items:center;gap:8px;}
+.inv-row{
+  display:flex;justify-content:space-between;align-items:center;background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;margin-bottom:8px;cursor:pointer;
+}
+.inv-row .inv-left .inv-period{font-size:13.5px;}
+.inv-row .inv-left .inv-due{font-size:11.5px;color:var(--ink-dim);margin-top:2px;}
+.inv-row .inv-right{text-align:right;}
+.inv-row .inv-total{font-size:14.5px;font-weight:600;}
+.badge{
+  display:inline-block;font-size:10.5px;padding:3px 8px;border-radius:20px;margin-top:4px;font-weight:600;
+  letter-spacing:.3px;
+}
+.badge.paid{background:rgba(111,163,131,.18);color:var(--sage);}
+.badge.open{background:rgba(201,162,75,.18);color:var(--gold);}
+.badge.overdue{background:rgba(192,106,92,.2);color:var(--clay);}
+.overdue-alert{
+  background:rgba(192,106,92,.12);border:1px solid var(--clay);border-radius:var(--radius);
+  padding:12px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;cursor:pointer;
+}
+.overdue-alert .t{font-size:13.5px;color:var(--clay);font-weight:600;}
+.overdue-alert .s{font-size:11.5px;color:var(--ink-dim);margin-top:2px;}
 </style>
 </head>
 <body>
@@ -179,7 +203,8 @@ select option{background:var(--surface-2);}
   <div class="subtitle">controle financeiro · contas e cartões</div>
 </header>
 
-<main id="view-dashboard">
+<main>
+<div id="view-dashboard">
   <div class="month-nav">
     <button onclick="shiftMonth(-1)">‹</button>
     <div class="m-label" id="monthLabel"></div>
@@ -195,7 +220,10 @@ select option{background:var(--surface-2);}
   </section>
 
   <section>
-    <h2 class="section-title">Contas</h2>
+    <h2 class="section-title" style="display:flex;justify-content:space-between;align-items:center;">
+      <span>Contas</span>
+      <span onclick="openAccountModal()" style="color:var(--gold);cursor:pointer;font-size:12px;">+ nova conta</span>
+    </h2>
     <div class="card-row" id="accountsRow"></div>
   </section>
 
@@ -213,17 +241,27 @@ select option{background:var(--surface-2);}
     <h2 class="section-title">Lançamentos do mês</h2>
     <div class="tx-list" id="txList"></div>
   </section>
+</div>
+
+<div id="view-invoices" style="display:none;">
+  <section>
+    <h2 class="section-title">Faturas em atraso</h2>
+    <div id="overdueList"></div>
+  </section>
+  <section id="invoicesByCardSection"></section>
+</div>
 </main>
 
-<button class="fab" onclick="openTxModal()">+</button>
+<button class="fab" id="fabBtn" onclick="openTxModal()">+</button>
 
 <div class="tabbar">
-  <button class="active" onclick="location.reload()"><span class="ico">📒</span>Razão</button>
+  <button class="active" id="tabHome" onclick="showView('dashboard')"><span class="ico">📒</span>Razão</button>
   <button onclick="openTxModal()"><span class="ico">＋</span>Lançar</button>
-  <button onclick="openAccountModal()"><span class="ico">🏦</span>Conta</button>
+  <button id="tabInvoices" onclick="showView('invoices')"><span class="ico">🧾</span>Faturas</button>
   <button onclick="openCardModal()"><span class="ico">💳</span>Cartão</button>
   <button onclick="openBackupModal()"><span class="ico">🗄️</span>Backup</button>
 </div>
+
 
 <!-- Modal: nova transação -->
 <div class="modal-bg" id="modalTx">
@@ -310,11 +348,14 @@ select option{background:var(--surface-2);}
     <button class="close-x" onclick="closeModal('modalInvoice')">✕</button>
     <h3 class="display" id="invoiceTitle">Fatura</h3>
     <div class="tx-list" id="invoiceTxList" style="margin-bottom:14px;"></div>
-    <div class="field">
-      <label>Pagar fatura com</label>
-      <select id="invoicePaySource"></select>
+    <div id="invoicePaidNote" style="display:none;color:var(--sage);font-size:13px;margin-bottom:10px;">✓ Esta fatura já está paga.</div>
+    <div id="invoicePayWrap">
+      <div class="field">
+        <label>Pagar fatura com</label>
+        <select id="invoicePaySource"></select>
+      </div>
+      <button class="btn-primary" onclick="payInvoice()">Marcar fatura como paga</button>
     </div>
-    <button class="btn-primary" onclick="payInvoice()">Marcar fatura como paga</button>
     <button class="btn-secondary btn-danger" onclick="deleteCard()">Excluir este cartão</button>
   </div>
 </div>
@@ -343,6 +384,7 @@ let state = load();
 let currentTxType = 'expense';
 let cursorDate = new Date();
 let activeInvoiceCardId = null;
+let activeInvoicePeriodEnd = null;
 
 function load(){
   try{
@@ -390,6 +432,36 @@ function txInPeriod(tx, start, end){
   const d = new Date(tx.date+'T00:00:00');
   return d>=start && d<=end;
 }
+function dueDateForPeriodEnd(card, end){
+  const due = new Date(end);
+  due.setDate(card.due);
+  if(card.due<=card.close) due.setMonth(due.getMonth()+1);
+  return due;
+}
+function periodEndForDate(dateStr, card){
+  const d = new Date(dateStr+'T00:00:00');
+  let end = new Date(d.getFullYear(), d.getMonth(), card.close);
+  if(d > end){ end.setMonth(end.getMonth()+1); }
+  return end;
+}
+function getCardInvoices(card){
+  const groups = {};
+  state.txs.filter(t=>t.sourceKind==='card' && t.sourceId===card.id).forEach(t=>{
+    const end = periodEndForDate(t.date, card);
+    const key = end.toISOString().slice(0,10);
+    if(!groups[key]) groups[key] = {end, txs:[]};
+    groups[key].txs.push(t);
+  });
+  const today = new Date(); today.setHours(0,0,0,0);
+  return Object.values(groups).map(g=>{
+    const total = g.txs.reduce((s,t)=>s+t.value,0);
+    const paid = g.txs.every(t=>t.paid);
+    const due = dueDateForPeriodEnd(card, g.end);
+    const overdue = !paid && due < today;
+    return {cardId:card.id, end:g.end, due, total, paid, overdue, txs:g.txs};
+  }).sort((a,b)=> b.end - a.end);
+}
+function fmtDateObj(d){ return d.toLocaleDateString('pt-BR'); }
 
 /* ---------- modais ---------- */
 function openModal(id){ document.getElementById(id).classList.add('show'); }
@@ -508,13 +580,22 @@ function saveCard(){
   save(); closeModal('modalCard'); render();
 }
 
-function openInvoiceModal(cardId){
+function openInvoiceModal(cardId, periodEndISO){
   activeInvoiceCardId = cardId;
   const card = state.cards.find(c=>c.id===cardId);
-  const {start,end} = invoicePeriodFor(card, cursorDate);
+  let start, end;
+  if(periodEndISO){
+    end = new Date(periodEndISO+'T00:00:00');
+    start = new Date(end); start.setMonth(start.getMonth()-1); start.setDate(start.getDate()+1);
+  } else {
+    ({start,end} = invoicePeriodFor(card, cursorDate));
+  }
+  activeInvoicePeriodEnd = end.toISOString().slice(0,10);
   const txs = state.txs.filter(t=>t.sourceKind==='card' && t.sourceId===cardId && txInPeriod(t,start,end));
   const total = txs.reduce((s,t)=>s+t.value,0);
-  document.getElementById('invoiceTitle').textContent = `Fatura ${card.name} — vence dia ${card.due}`;
+  const paid = txs.length>0 && txs.every(t=>t.paid);
+  const due = dueDateForPeriodEnd(card, end);
+  document.getElementById('invoiceTitle').textContent = `Fatura ${card.name} — vence ${fmtDateObj(due)}`;
   const listEl = document.getElementById('invoiceTxList');
   if(txs.length===0){
     listEl.innerHTML = '<div class="empty">Nenhum lançamento nesta fatura.</div>';
@@ -529,13 +610,22 @@ function openInvoiceModal(cardId){
       </div>`).join('') + `
       <div class="tx-item"><div class="tx-left"><b>Total da fatura</b></div><div class="tx-val num">${brl(total)}</div></div>`;
   }
+  const payWrap = document.getElementById('invoicePayWrap');
   const srcSel = document.getElementById('invoicePaySource');
-  srcSel.innerHTML = state.accounts.map(a=>`<option value="${a.id}">🏦 ${a.name} (${brl(a.balance)})</option>`).join('') || '<option value="">Nenhuma conta cadastrada</option>';
+  if(paid){
+    payWrap.style.display = 'none';
+    document.getElementById('invoicePaidNote').style.display = 'block';
+  } else {
+    payWrap.style.display = txs.length ? 'block' : 'none';
+    document.getElementById('invoicePaidNote').style.display = 'none';
+    srcSel.innerHTML = state.accounts.map(a=>`<option value="${a.id}">🏦 ${a.name} (${brl(a.balance)})</option>`).join('') || '<option value="">Nenhuma conta cadastrada</option>';
+  }
   openModal('modalInvoice');
 }
 function payInvoice(){
   const card = state.cards.find(c=>c.id===activeInvoiceCardId);
-  const {start,end} = invoicePeriodFor(card, cursorDate);
+  const end = new Date(activeInvoicePeriodEnd+'T00:00:00');
+  const start = new Date(end); start.setMonth(start.getMonth()-1); start.setDate(start.getDate()+1);
   const txs = state.txs.filter(t=>t.sourceKind==='card' && t.sourceId===card.id && txInPeriod(t,start,end));
   const total = txs.reduce((s,t)=>s+t.value,0);
   if(total<=0){ alert('Não há fatura em aberto neste período.'); return; }
@@ -589,11 +679,12 @@ function render(){
       const total = periodTxs.reduce((s,t)=>s+t.value,0);
       const committed = state.txs.filter(t=>t.sourceKind==='card' && t.sourceId===c.id && !t.paid).reduce((s,t)=>s+t.value,0);
       const pct = c.limit>0 ? Math.min(100,(committed/c.limit)*100) : 0;
+      const hasOverdue = getCardInvoices(c).some(inv=>inv.overdue);
       return `
       <div class="cc-card" onclick="openInvoiceModal('${c.id}')">
         <div class="cc-top">
           <div>
-            <div class="cc-name">${escapeHtml(c.name)}</div>
+            <div class="cc-name">${escapeHtml(c.name)} ${hasOverdue ? '<span class="badge overdue">ATRASADA</span>' : ''}</div>
             <div class="cc-dates">fecha dia ${c.close} · vence dia ${c.due}</div>
           </div>
           <div style="font-size:20px;">💳</div>
@@ -692,6 +783,60 @@ function wipeData(){
   state = load();
   closeModal('modalBackup');
   render();
+}
+
+/* ---------- navegação de abas ---------- */
+function showView(view){
+  document.getElementById('view-dashboard').style.display = view==='dashboard' ? '' : 'none';
+  document.getElementById('view-invoices').style.display = view==='invoices' ? '' : 'none';
+  document.getElementById('tabHome').classList.toggle('active', view==='dashboard');
+  document.getElementById('tabInvoices').classList.toggle('active', view==='invoices');
+  document.getElementById('fabBtn').style.display = view==='invoices' ? 'none' : '';
+  if(view==='invoices') renderInvoicesView();
+}
+function renderInvoicesView(){
+  const today = new Date(); today.setHours(0,0,0,0);
+  let allOverdue = [];
+  state.cards.forEach(c=>{
+    getCardInvoices(c).filter(inv=>inv.overdue).forEach(inv=> allOverdue.push({card:c, inv}));
+  });
+  const overdueEl = document.getElementById('overdueList');
+  if(allOverdue.length===0){
+    overdueEl.innerHTML = '<div class="empty">Nenhuma fatura em atraso 🎉</div>';
+  } else {
+    overdueEl.innerHTML = allOverdue.map(({card,inv})=>`
+      <div class="overdue-alert" onclick="openInvoiceModal('${card.id}','${inv.end.toISOString().slice(0,10)}')">
+        <div>
+          <div class="t">${escapeHtml(card.name)} · ${brl(inv.total)}</div>
+          <div class="s">venceu em ${fmtDateObj(inv.due)}</div>
+        </div>
+        <div style="font-size:18px;">⚠️</div>
+      </div>`).join('');
+  }
+
+  const byCardEl = document.getElementById('invoicesByCardSection');
+  if(state.cards.length===0){
+    byCardEl.innerHTML = '<div class="empty">Nenhum cartão cadastrado</div>';
+  } else {
+    byCardEl.innerHTML = state.cards.map(card=>{
+      const invoices = getCardInvoices(card);
+      const rows = invoices.length ? invoices.map(inv=>{
+        const status = inv.paid ? '<span class="badge paid">PAGA</span>' : (inv.overdue ? '<span class="badge overdue">ATRASADA</span>' : '<span class="badge open">EM ABERTO</span>');
+        return `
+        <div class="inv-row" onclick="openInvoiceModal('${card.id}','${inv.end.toISOString().slice(0,10)}')">
+          <div class="inv-left">
+            <div class="inv-period">Fecha ${fmtDateObj(inv.end)}</div>
+            <div class="inv-due">vence ${fmtDateObj(inv.due)}</div>
+          </div>
+          <div class="inv-right">
+            <div class="inv-total num">${brl(inv.total)}</div>
+            ${status}
+          </div>
+        </div>`;
+      }).join('') : '<div class="empty">Sem faturas neste cartão ainda</div>';
+      return `<div class="inv-card-group"><h3>💳 ${escapeHtml(card.name)}</h3>${rows}</div>`;
+    }).join('');
+  }
 }
 
 /* ---------- pwa install ---------- */
